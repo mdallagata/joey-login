@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Joey port - iniciar sesion</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+         background: #2b1d14; color: #fff4dc; font: 17px/1.5 system-ui, sans-serif; }
+  .box { max-width: 420px; margin: 24px; padding: 28px; border-radius: 14px; background: #3a281b; border: 2px solid #8b5a2b; text-align: center; }
+  h1 { font-size: 24px; margin: 0 0 8px; color: #f3e3c3; }
+  p { color: #e5cfae; margin: 8px 0 18px; }
+  button, a.btn { display: block; width: 100%; box-sizing: border-box; padding: 14px; border-radius: 10px; border: 2px solid #c8955a;
+         background: #8b5a2b; color: #fff4dc; font-size: 18px; font-weight: 700; text-decoration: none; cursor: pointer; }
+  button:disabled { opacity: .5 }
+  #estado { min-height: 1.5em; font-size: 15px; color: #f4c430; margin-top: 14px; }
+  .chico { font-size: 13px; color: #b9a083; margin-top: 18px; }
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>Joey port</h1>
+  <p id="intro">Inicia sesion con tu cuenta de Google para guardar tu partida en la nube y usarla en el celular y la computadora.</p>
+  <button id="entrar">Iniciar sesion con Google</button>
+  <a class="btn" id="volver" href="#" style="display:none">Volver al juego</a>
+  <div id="estado"></div>
+  <div class="chico">Proyecto personal de fans, no oficial. Esta pagina solo hace el inicio de sesion.</div>
+</div>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+
+const app = initializeApp({
+  apiKey: "AIzaSyAwSVhkT92DrIk0X23z0FCucHl7BV6v-ZY",
+  authDomain: "joey-port.firebaseapp.com",
+  projectId: "joey-port",
+  storageBucket: "joey-port.firebasestorage.app",
+  messagingSenderId: "941551149129",
+  appId: "1:941551149129:web:51e39ec5936824f05f1f98"
+});
+const auth = getAuth(app);
+const $ = id => document.getElementById(id);
+
+// A donde vuelve el token: solo el juego (enlace joeyport:// en el celular o la direccion local en la PC/Mac).
+const r = new URLSearchParams(location.search).get("r") || "";
+const okDestino = r === "joeyport://auth" || /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}\/cb$/.test(r);
+if (!okDestino) {
+  $("intro").textContent = "Esta pagina se abre desde el juego (boton Iniciar sesion).";
+  $("entrar").style.display = "none";
+}
+
+$("entrar").onclick = async () => {
+  $("entrar").disabled = true; $("estado").textContent = "Abriendo Google...";
+  try {
+    const res = await signInWithPopup(auth, new GoogleAuthProvider());
+    const u = res.user;
+    const url = r + "?rt=" + encodeURIComponent(u.refreshToken) + "&uid=" + encodeURIComponent(u.uid) +
+                "&mail=" + encodeURIComponent(u.email || "");
+    $("estado").textContent = "Listo, " + (u.displayName || u.email || "") + ". Volviendo al juego...";
+    $("entrar").style.display = "none";
+    const v = $("volver"); v.href = url; v.style.display = "block";
+    location.href = url;            // si el navegador no deja saltar solo, queda el boton "Volver al juego"
+  } catch (e) {
+    $("estado").textContent = "No se pudo iniciar sesion: " + (e.code || e.message);
+    $("entrar").disabled = false;
+  }
+};
+</script>
+</body>
+</html>
