@@ -52,7 +52,9 @@ if (!okDestino) {
 $("entrar").onclick = async () => {
   $("entrar").disabled = true; $("estado").textContent = "Abriendo Google...";
   try {
-    const res = await signInWithPopup(auth, new GoogleAuthProvider());
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+    const res = await signInWithPopup(auth, provider);
     const u = res.user;
     const url = r + "?rt=" + encodeURIComponent(u.refreshToken) + "&uid=" + encodeURIComponent(u.uid) +
                 "&mail=" + encodeURIComponent(u.email || "");
