@@ -13,8 +13,12 @@
   button, a.btn { display: block; width: 100%; box-sizing: border-box; padding: 14px; border-radius: 10px; border: 2px solid #c8955a;
          background: #8b5a2b; color: #fff4dc; font-size: 18px; font-weight: 700; text-decoration: none; cursor: pointer; }
   button:disabled { opacity: .5 }
+  [hidden] { display: none !important; }
   #estado { min-height: 1.5em; font-size: 15px; color: #f4c430; margin-top: 14px; }
   .chico { font-size: 13px; color: #b9a083; margin-top: 18px; }
+  #foto { margin-top: 16px; }
+  #foto canvas { margin: 0 auto 12px; border-radius: 12px; width: 112px; height: 112px; background: #2b1d14; }
+  #foto input, #foto button { display: block; margin-top: 12px; width: 100%; }
 </style>
 </head>
 <body>
@@ -22,9 +26,17 @@
   <h1>Joey port</h1>
   <p id="intro">Inicia sesion con tu cuenta de Google para guardar tu partida en la nube y usarla en el celular y la computadora.</p>
   <button id="entrar">Iniciar sesion con Google</button>
+  <section id="foto" hidden>
+    <p id="cuenta"></p>
+    <canvas id="vista" width="64" height="64" role="img" aria-label="Vista previa de la foto"></canvas>
+    <label for="archivo">Elegí una foto</label>
+    <input id="archivo" type="file" accept="image/jpeg,image/png,image/webp">
+    <button id="guardar" disabled>Guardar foto</button>
+    <button id="quitar" disabled>Quitar foto</button>
+  </section>
   <a class="btn" id="volver" href="#" style="display:none">Volver al juego</a>
   <div id="estado"></div>
-  <div class="chico">Proyecto personal de fans, no oficial. Esta pagina solo hace el inicio de sesion.</div>
+  <div class="chico">Proyecto personal de fans.</div>
 </div>
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
@@ -42,9 +54,15 @@ const auth = getAuth(app);
 const $ = id => document.getElementById(id);
 
 // A donde vuelve el token: solo el juego (enlace joeyport:// en el celular o la direccion local en la PC/Mac).
-const r = new URLSearchParams(location.search).get("r") || "";
+const params = new URLSearchParams(location.search);
+const r = params.get("r") || "";
+const foto = params.get("foto") === "1";
 const okDestino = r === "joeyport://auth" || /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}\/cb$/.test(r);
-if (!okDestino) {
+if (foto) {
+  document.title = "Foto de perfil · Joey";
+  document.querySelector("h1").textContent = "Foto de perfil";
+  $("intro").textContent = "Usá la misma cuenta de Google que en el juego. Otros jugadores podrán ver tu foto.";
+} else if (!okDestino) {
   $("intro").textContent = "Esta pagina se abre desde el juego (boton Iniciar sesion).";
   $("entrar").style.display = "none";
 }
@@ -56,6 +74,10 @@ $("entrar").onclick = async () => {
     provider.setCustomParameters({ prompt: "select_account" });
     const res = await signInWithPopup(auth, provider);
     const u = res.user;
+    if (foto) {
+      await editarFoto(u);
+      return;
+    }
     const url = r + "?rt=" + encodeURIComponent(u.refreshToken) + "&uid=" + encodeURIComponent(u.uid) +
                 "&mail=" + encodeURIComponent(u.email || "");
     $("estado").textContent = "Listo, " + (u.displayName || u.email || "") + ". Volviendo al juego...";
@@ -67,6 +89,83 @@ $("entrar").onclick = async () => {
     $("entrar").disabled = false;
   }
 };
+
+async function editarFoto(u) {
+  const { Bytes, getFirestore, doc, getDoc, setDoc, deleteDoc } =
+    await import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-lite.js");
+  const ref = doc(getFirestore(app), "avatares", u.uid);
+  const vista = $("vista").getContext("2d", { willReadFrequently: true });
+  const guardar = $("guardar"), quitar = $("quitar"), archivo = $("archivo"), estado = $("estado");
+  const anterior = await getDoc(ref);
+  let fotoActual = anterior.exists();
+  let pendiente = null;
+  const pixels = anterior.data()?.rgb?.toUint8Array();
+  if (pixels?.length === 64 * 64 * 3) {
+    const foto = vista.createImageData(64, 64);
+    for (let i = 0, j = 0; i < pixels.length; i += 3, j += 4) {
+      foto.data.set(pixels.subarray(i, i + 3), j);
+      foto.data[j + 3] = 255;
+    }
+    vista.putImageData(foto, 0, 0);
+  }
+
+  $("foto").hidden = false;
+  $("entrar").hidden = true;
+  $("cuenta").textContent = u.email || u.displayName || "Cuenta de Google";
+  estado.textContent = "";
+  quitar.disabled = !fotoActual;
+  archivo.onchange = async () => {
+    const elegida = archivo.files?.[0];
+    pendiente = null;
+    guardar.disabled = true;
+    vista.clearRect(0, 0, 64, 64);
+    if (!elegida) return;
+    if (elegida.size > 16 * 1024 * 1024) {
+      estado.textContent = "Elegí una foto de hasta 16 MB.";
+      return;
+    }
+    try {
+      const imagen = await createImageBitmap(elegida);
+      if (archivo.files?.[0] !== elegida) { imagen.close(); return; }
+      const lado = Math.min(imagen.width, imagen.height);
+      vista.fillStyle = "#2b1d14";
+      vista.fillRect(0, 0, 64, 64);
+      vista.drawImage(imagen, (imagen.width - lado) / 2, (imagen.height - lado) / 2, lado, lado, 0, 0, 64, 64);
+      imagen.close();
+      const rgba = vista.getImageData(0, 0, 64, 64).data;
+      pendiente = new Uint8Array(64 * 64 * 3);
+      for (let i = 0, j = 0; j < pendiente.length; i += 4, j += 3) pendiente.set(rgba.subarray(i, i + 3), j);
+      guardar.disabled = false;
+      estado.textContent = "";
+    } catch {
+      estado.textContent = "No pudimos abrir esa imagen. Probá con JPG, PNG o WebP.";
+    }
+  };
+  const modificar = async (eliminar) => {
+    archivo.disabled = guardar.disabled = quitar.disabled = true;
+    estado.textContent = eliminar ? "Quitando foto…" : "Guardando foto…";
+    try {
+      if (eliminar) {
+        await deleteDoc(ref);
+        vista.clearRect(0, 0, 64, 64);
+      } else {
+        await setDoc(ref, { rgb: Bytes.fromUint8Array(pendiente) });
+      }
+      fotoActual = !eliminar;
+      pendiente = null;
+      archivo.value = "";
+      estado.textContent = "Listo. Volvé al juego y tocá «Actualizar foto».";
+    } catch {
+      estado.textContent = "No se pudo cambiar la foto. Probá de nuevo.";
+    } finally {
+      archivo.disabled = false;
+      guardar.disabled = !pendiente;
+      quitar.disabled = !fotoActual;
+    }
+  };
+  guardar.onclick = () => modificar(false);
+  quitar.onclick = () => modificar(true);
+}
 </script>
 </body>
 </html>
