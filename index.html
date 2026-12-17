@@ -17,7 +17,9 @@
   #estado { min-height: 1.5em; font-size: 15px; color: #f4c430; margin-top: 14px; }
   .chico { font-size: 13px; color: #b9a083; margin-top: 18px; }
   #foto { margin-top: 16px; }
-  #foto canvas { margin: 0 auto 12px; border-radius: 12px; width: 112px; height: 112px; background: #2b1d14; }
+  #foto canvas { margin: 0 auto 12px; border-radius: 12px; width: 224px; height: 224px; background: #2b1d14; touch-action: none; cursor: grab; }
+  #zoom { display: block; width: 100%; margin: 6px 0 0; }
+  #ayuda { font-size: 13px; color: #b9a083; margin-top: 4px; }
   #foto input, #foto button { display: block; margin-top: 12px; width: 100%; }
 </style>
 </head>
@@ -28,7 +30,9 @@
   <button id="entrar">Iniciar sesion con Google</button>
   <section id="foto" hidden>
     <p id="cuenta"></p>
-    <canvas id="vista" width="64" height="64" role="img" aria-label="Vista previa de la foto"></canvas>
+    <canvas id="vista" width="192" height="192" role="img" aria-label="Vista previa de la foto"></canvas>
+    <div id="ayuda" hidden>Arrastrá la foto para encuadrarla y usá el control para acercar.</div>
+    <input id="zoom" type="range" min="1" max="4" step="0.01" value="1" hidden aria-label="Zoom">
     <label for="archivo">Elegí una foto</label>
     <input id="archivo" type="file" accept="image/jpeg,image/png,image/webp">
     <button id="guardar" disabled>Guardar foto</button>
@@ -100,8 +104,8 @@ async function editarFoto(u) {
   let fotoActual = anterior.exists();
   let pendiente = null;
   const pixels = anterior.data()?.rgb?.toUint8Array();
-  if (pixels?.length === 64 * 64 * 3) {
-    const foto = vista.createImageData(64, 64);
+  if (pixels?.length === 192 * 192 * 3) {
+    const foto = vista.createImageData(192, 192);
     for (let i = 0, j = 0; i < pixels.length; i += 3, j += 4) {
       foto.data.set(pixels.subarray(i, i + 3), j);
       foto.data[j + 3] = 255;
@@ -114,11 +118,36 @@ async function editarFoto(u) {
   $("cuenta").textContent = u.email || u.displayName || "Cuenta de Google";
   estado.textContent = "";
   quitar.disabled = !fotoActual;
+  let fuente = null, zoom = 1, cx = 0, cy = 0;
+  const dibujar = () => {                                         // recorte cuadrado: centro (cx,cy) y zoom sobre el lado menor
+    const lado = Math.min(fuente.width, fuente.height) / zoom;
+    cx = Math.min(Math.max(cx, lado / 2), fuente.width - lado / 2);
+    cy = Math.min(Math.max(cy, lado / 2), fuente.height - lado / 2);
+    vista.fillStyle = "#2b1d14";
+    vista.fillRect(0, 0, 192, 192);
+    vista.imageSmoothingEnabled = true; vista.imageSmoothingQuality = "high";
+    vista.drawImage(fuente, cx - lado / 2, cy - lado / 2, lado, lado, 0, 0, 192, 192);
+    const rgba = vista.getImageData(0, 0, 192, 192).data;
+    pendiente = new Uint8Array(192 * 192 * 3);
+    for (let i = 0, j = 0; j < pendiente.length; i += 4, j += 3) pendiente.set(rgba.subarray(i, i + 3), j);
+    guardar.disabled = false;
+  };
+  let arrastre = null;
+  const lienzo = $("vista");
+  lienzo.onpointerdown = (e) => { if (fuente) { arrastre = { x: e.clientX, y: e.clientY }; lienzo.setPointerCapture(e.pointerId); lienzo.style.cursor = "grabbing"; } };
+  lienzo.onpointermove = (e) => {
+    if (!arrastre || !fuente) return;
+    const k = (Math.min(fuente.width, fuente.height) / zoom) / lienzo.clientWidth;   // pixeles de la foto por pixel de pantalla
+    cx -= (e.clientX - arrastre.x) * k; cy -= (e.clientY - arrastre.y) * k;
+    arrastre = { x: e.clientX, y: e.clientY }; dibujar();
+  };
+  lienzo.onpointerup = lienzo.onpointercancel = () => { arrastre = null; lienzo.style.cursor = "grab"; };
+  $("zoom").oninput = () => { if (fuente) { zoom = Number($("zoom").value); dibujar(); } };
   archivo.onchange = async () => {
     const elegida = archivo.files?.[0];
     pendiente = null;
     guardar.disabled = true;
-    vista.clearRect(0, 0, 64, 64);
+    vista.clearRect(0, 0, 192, 192);
     if (!elegida) return;
     if (elegida.size > 16 * 1024 * 1024) {
       estado.textContent = "Elegí una foto de hasta 16 MB.";
@@ -127,14 +156,10 @@ async function editarFoto(u) {
     try {
       const imagen = await createImageBitmap(elegida);
       if (archivo.files?.[0] !== elegida) { imagen.close(); return; }
-      const lado = Math.min(imagen.width, imagen.height);
-      vista.fillStyle = "#2b1d14";
-      vista.fillRect(0, 0, 64, 64);
-      vista.drawImage(imagen, (imagen.width - lado) / 2, (imagen.height - lado) / 2, lado, lado, 0, 0, 64, 64);
-      imagen.close();
-      const rgba = vista.getImageData(0, 0, 64, 64).data;
-      pendiente = new Uint8Array(64 * 64 * 3);
-      for (let i = 0, j = 0; j < pendiente.length; i += 4, j += 3) pendiente.set(rgba.subarray(i, i + 3), j);
+      if (fuente) fuente.close();
+      fuente = imagen; zoom = 1; cx = imagen.width / 2; cy = imagen.height / 2;
+      $("zoom").value = 1; $("zoom").hidden = false; $("ayuda").hidden = false;
+      dibujar();
       guardar.disabled = false;
       estado.textContent = "";
     } catch {
@@ -147,7 +172,7 @@ async function editarFoto(u) {
     try {
       if (eliminar) {
         await deleteDoc(ref);
-        vista.clearRect(0, 0, 64, 64);
+        vista.clearRect(0, 0, 192, 192);
       } else {
         await setDoc(ref, { rgb: Bytes.fromUint8Array(pendiente) });
       }
