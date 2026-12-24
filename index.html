@@ -18,6 +18,7 @@
   .chico { font-size: 13px; color: #b9a083; margin-top: 18px; }
   #foto { margin-top: 16px; }
   #foto canvas { margin: 0 auto 12px; border-radius: 12px; width: 224px; height: 224px; background: #2b1d14; touch-action: none; cursor: grab; }
+  #camara { display: block; margin: 0 auto 12px; border-radius: 12px; width: 224px; height: 224px; object-fit: cover; background: #2b1d14; transform: scaleX(-1); }
   #zoom { display: block; width: 100%; margin: 6px 0 0; }
   #ayuda { font-size: 13px; color: #b9a083; margin-top: 4px; }
   #foto input, #foto button { display: block; margin-top: 12px; width: 100%; }
@@ -33,8 +34,12 @@
     <canvas id="vista" width="192" height="192" role="img" aria-label="Vista previa de la foto"></canvas>
     <div id="ayuda" hidden>Arrastrá la foto para encuadrarla y usá el control para acercar.</div>
     <input id="zoom" type="range" min="1" max="4" step="0.01" value="1" hidden aria-label="Zoom">
-    <label for="archivo">Elegí una foto</label>
-    <input id="archivo" type="file" accept="image/jpeg,image/png,image/webp">
+    <video id="camara" playsinline muted hidden></video>
+    <button id="disparar" hidden>Sacar</button>
+    <button id="sacar">Sacar una foto</button>
+    <button id="elegir">Elegir una imagen</button>
+    <input id="archivo" type="file" accept="image/*,.jpg,.jpeg,.png,.webp" hidden>
+    <input id="toma" type="file" accept="image/*" capture="user" hidden>
     <button id="guardar" disabled>Guardar foto</button>
     <button id="quitar" disabled>Quitar foto</button>
   </section>
@@ -94,6 +99,37 @@ $("entrar").onclick = async () => {
   }
 };
 
+/* Abre la imagen elegida y la devuelve en un lienzo de 1600 de lado como mucho. Mira los primeros bytes y no el nombre: los celulares guardan como .jpg fotos
+   que son HEIC o WebP. Si createImageBitmap no puede (pasa con algunos JPG de celular), prueba con <img>, que acepta mas. */
+export async function abrirImagen(archivo) {
+  let bytes;
+  try { bytes = new Uint8Array(await archivo.arrayBuffer()); } catch { throw new Error("No se pudo leer esa foto. Si está en la nube, descargala primero al dispositivo."); }
+  if (!bytes.length) throw new Error("Esa foto está vacía o todavía no se descargó.");
+  const letras = (i, n) => String.fromCharCode(...bytes.subarray(i, i + n));
+  const heic = letras(4, 4) === "ftyp" && /hei|hev|mif1|msf1/.test(letras(8, 4));
+  const tipo = bytes[0] === 0xff && bytes[1] === 0xd8 ? "image/jpeg" : letras(1, 3) === "PNG" ? "image/png" : letras(8, 4) === "WEBP" ? "image/webp" : heic ? "image/heic" : archivo.type;
+  const blob = new Blob([bytes], { type: tipo });
+  const lienzo = (img, w, h) => {
+    if (!w || !h) throw new Error("sin tamaño");
+    const k = Math.min(1, 1600 / Math.max(w, h)), c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(img, 0, 0, c.width, c.height);
+    return c;
+  };
+  try {
+    const b = await createImageBitmap(blob);
+    try { return lienzo(b, b.width, b.height); } finally { b.close(); }
+  } catch { /* sigue con <img> */ }
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = new Image();
+    await new Promise((bien, mal) => { img.onload = bien; img.onerror = mal; img.src = url; });
+    return lienzo(img, img.naturalWidth, img.naturalHeight);
+  } catch {
+    throw new Error(heic ? "Esa foto está en formato HEIC y este navegador no lo abre. Sacá una foto desde acá o elegí una captura de pantalla." : "No pudimos abrir esa imagen. Probá con otra o sacá una foto desde acá.");
+  } finally { URL.revokeObjectURL(url); }
+}
+
 async function editarFoto(u) {
   const { Bytes, getFirestore, doc, getDoc, setDoc, deleteDoc } =
     await import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-lite.js");
@@ -143,47 +179,70 @@ async function editarFoto(u) {
   };
   lienzo.onpointerup = lienzo.onpointercancel = () => { arrastre = null; lienzo.style.cursor = "grab"; };
   $("zoom").oninput = () => { if (fuente) { zoom = Number($("zoom").value); dibujar(); } };
-  archivo.onchange = async () => {
-    const elegida = archivo.files?.[0];
-    pendiente = null;
-    guardar.disabled = true;
-    vista.clearRect(0, 0, 192, 192);
-    if (!elegida) return;
-    if (elegida.size > 16 * 1024 * 1024) {
-      estado.textContent = "Elegí una foto de hasta 16 MB.";
-      return;
-    }
+  const usar = (imagen) => {
+    fuente = imagen; zoom = 1; cx = imagen.width / 2; cy = imagen.height / 2;
+    $("zoom").value = 1; $("zoom").hidden = false; $("ayuda").hidden = false;
+    dibujar();
+    estado.textContent = "";
+  };
+  let pedido = 0;
+  const elegida = async (entrada) => {
+    const f = entrada.files?.[0], n = ++pedido;
+    entrada.value = "";                                            // permite volver a elegir la misma
+    if (!f) return;
+    estado.textContent = "Abriendo la foto…";
     try {
-      const imagen = await createImageBitmap(elegida);
-      if (archivo.files?.[0] !== elegida) { imagen.close(); return; }
-      if (fuente) fuente.close();
-      fuente = imagen; zoom = 1; cx = imagen.width / 2; cy = imagen.height / 2;
-      $("zoom").value = 1; $("zoom").hidden = false; $("ayuda").hidden = false;
-      dibujar();
-      guardar.disabled = false;
-      estado.textContent = "";
-    } catch {
-      estado.textContent = "No pudimos abrir esa imagen. Probá con JPG, PNG o WebP.";
+      const imagen = await abrirImagen(f);
+      if (n === pedido) usar(imagen);
+    } catch (e) {
+      if (n === pedido) estado.textContent = e.message;
     }
   };
+  /* camara: en el celular abre la del sistema; en la computadora, la webcam aca mismo */
+  const toma = $("toma"), video = $("camara"), disparar = $("disparar"), sacar = $("sacar");
+  let flujo = null;
+  const apagar = () => {
+    flujo?.getTracks().forEach((t) => t.stop());
+    flujo = null; video.srcObject = null; video.hidden = disparar.hidden = true; lienzo.hidden = false; sacar.textContent = "Sacar una foto";
+  };
+  sacar.onclick = async () => {
+    if (flujo) { apagar(); return; }
+    if (matchMedia("(pointer: coarse)").matches || !navigator.mediaDevices?.getUserMedia) { toma.click(); return; }
+    try {
+      flujo = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 1280 } } });
+      video.srcObject = flujo; await video.play();
+      video.hidden = disparar.hidden = false; lienzo.hidden = true; sacar.textContent = "Cancelar"; estado.textContent = "";
+    } catch (e) {
+      apagar();
+      estado.textContent = e.name === "NotAllowedError" ? "El navegador no tiene permiso para usar la cámara." : "No se encontró una cámara.";
+    }
+  };
+  disparar.onclick = () => {
+    const c = document.createElement("canvas"); c.width = video.videoWidth; c.height = video.videoHeight;
+    if (!c.width) return;
+    const x = c.getContext("2d"); x.translate(c.width, 0); x.scale(-1, 1); x.drawImage(video, 0, 0);   // como en el espejo que se ve
+    ++pedido; apagar(); usar(c);
+  };
+  $("elegir").onclick = () => { apagar(); archivo.click(); };
+  archivo.onchange = () => elegida(archivo);
+  toma.onchange = () => elegida(toma);
   const modificar = async (eliminar) => {
-    archivo.disabled = guardar.disabled = quitar.disabled = true;
+    sacar.disabled = $("elegir").disabled = guardar.disabled = quitar.disabled = true;
     estado.textContent = eliminar ? "Quitando foto…" : "Guardando foto…";
     try {
       if (eliminar) {
         await deleteDoc(ref);
-        vista.clearRect(0, 0, 192, 192);
+        vista.clearRect(0, 0, 192, 192); fuente = null; $("zoom").hidden = $("ayuda").hidden = true;
       } else {
         await setDoc(ref, { rgb: Bytes.fromUint8Array(pendiente) });
       }
       fotoActual = !eliminar;
       pendiente = null;
-      archivo.value = "";
       estado.textContent = "Listo. Volvé al juego y tocá «Actualizar foto».";
     } catch {
       estado.textContent = "No se pudo cambiar la foto. Probá de nuevo.";
     } finally {
-      archivo.disabled = false;
+      sacar.disabled = $("elegir").disabled = false;
       guardar.disabled = !pendiente;
       quitar.disabled = !fotoActual;
     }
