@@ -31,7 +31,7 @@
   <button id="entrar">Iniciar sesion con Google</button>
   <section id="foto" hidden>
     <p id="cuenta"></p>
-    <canvas id="vista" width="192" height="192" role="img" aria-label="Vista previa de la foto"></canvas>
+    <canvas id="vista" width="720" height="720" role="img" aria-label="Vista previa de la foto"></canvas>
     <div id="ayuda" hidden>Arrastrá la foto para encuadrarla y usá el control para acercar.</div>
     <input id="zoom" type="range" min="1" max="4" step="0.01" value="1" hidden aria-label="Zoom">
     <video id="camara" playsinline muted hidden></video>
@@ -130,6 +130,21 @@ export async function abrirImagen(archivo) {
   } finally { URL.revokeObjectURL(url); }
 }
 
+/* Lo que se guarda: rgb = 192x192 sin comprimir, para las listas y el duelo; jpg = la misma foto en grande, que el juego baja al tocarla (hasta 400 kB, por la regla). */
+export async function prepararFoto(lienzo) {
+  const c = document.createElement("canvas"); c.width = c.height = 192;
+  const x = c.getContext("2d", { willReadFrequently: true }); x.imageSmoothingQuality = "high";
+  const m = document.createElement("canvas"); m.width = m.height = 384; const y = m.getContext("2d"); y.imageSmoothingQuality = "high";
+  y.drawImage(lienzo, 0, 0, 384, 384); x.drawImage(m, 0, 0, 192, 192);                  // en dos pasos, para que no quede dentada
+  const rgba = x.getImageData(0, 0, 192, 192).data, rgb = new Uint8Array(192 * 192 * 3);
+  for (let i = 0, j = 0; j < rgb.length; i += 4, j += 3) rgb.set(rgba.subarray(i, i + 3), j);
+  for (const q of [0.92, 0.85, 0.75, 0.6, 0.45]) {
+    const b = await new Promise((r) => lienzo.toBlob(r, "image/jpeg", q));
+    if (b && b.size <= 390000) return { rgb, jpg: new Uint8Array(await b.arrayBuffer()) };
+  }
+  throw new Error("foto muy pesada");
+}
+
 async function editarFoto(u) {
   const { Bytes, getFirestore, doc, getDoc, setDoc, deleteDoc } =
     await import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-lite.js");
@@ -139,14 +154,17 @@ async function editarFoto(u) {
   const anterior = await getDoc(ref);
   let fotoActual = anterior.exists();
   let pendiente = null;
-  const pixels = anterior.data()?.rgb?.toUint8Array();
-  if (pixels?.length === 192 * 192 * 3) {
+  const pixels = anterior.data()?.rgb?.toUint8Array(), grande = anterior.data()?.jpg?.toUint8Array();
+  if (grande?.length) {
+    try { const b = await createImageBitmap(new Blob([grande], { type: "image/jpeg" })); vista.drawImage(b, 0, 0, 720, 720); b.close(); } catch { /* se ve el fondo */ }
+  } else if (pixels?.length === 192 * 192 * 3) {
     const foto = vista.createImageData(192, 192);
     for (let i = 0, j = 0; i < pixels.length; i += 3, j += 4) {
       foto.data.set(pixels.subarray(i, i + 3), j);
       foto.data[j + 3] = 255;
     }
-    vista.putImageData(foto, 0, 0);
+    const c = document.createElement("canvas"); c.width = c.height = 192; c.getContext("2d").putImageData(foto, 0, 0);
+    vista.imageSmoothingQuality = "high"; vista.drawImage(c, 0, 0, 720, 720);
   }
 
   $("foto").hidden = false;
@@ -160,13 +178,10 @@ async function editarFoto(u) {
     cx = Math.min(Math.max(cx, lado / 2), fuente.width - lado / 2);
     cy = Math.min(Math.max(cy, lado / 2), fuente.height - lado / 2);
     vista.fillStyle = "#2b1d14";
-    vista.fillRect(0, 0, 192, 192);
+    vista.fillRect(0, 0, 720, 720);
     vista.imageSmoothingEnabled = true; vista.imageSmoothingQuality = "high";
-    vista.drawImage(fuente, cx - lado / 2, cy - lado / 2, lado, lado, 0, 0, 192, 192);
-    const rgba = vista.getImageData(0, 0, 192, 192).data;
-    pendiente = new Uint8Array(192 * 192 * 3);
-    for (let i = 0, j = 0; j < pendiente.length; i += 4, j += 3) pendiente.set(rgba.subarray(i, i + 3), j);
-    guardar.disabled = false;
+    vista.drawImage(fuente, cx - lado / 2, cy - lado / 2, lado, lado, 0, 0, 720, 720);
+    pendiente = true; guardar.disabled = false;
   };
   let arrastre = null;
   const lienzo = $("vista");
@@ -232,13 +247,14 @@ async function editarFoto(u) {
     try {
       if (eliminar) {
         await deleteDoc(ref);
-        vista.clearRect(0, 0, 192, 192); fuente = null; $("zoom").hidden = $("ayuda").hidden = true;
+        vista.clearRect(0, 0, 720, 720); fuente = null; $("zoom").hidden = $("ayuda").hidden = true;
       } else {
-        await setDoc(ref, { rgb: Bytes.fromUint8Array(pendiente) });
+        const { rgb, jpg } = await prepararFoto($("vista"));
+        await setDoc(ref, { rgb: Bytes.fromUint8Array(rgb), jpg: Bytes.fromUint8Array(jpg), v: 2 });
       }
       fotoActual = !eliminar;
       pendiente = null;
-      estado.textContent = "Listo. Volvé al juego y tocá «Actualizar foto».";
+      estado.textContent = "Listo. Volvé al juego: la foto se actualiza sola.";
     } catch {
       estado.textContent = "No se pudo cambiar la foto. Probá de nuevo.";
     } finally {
