@@ -76,6 +76,17 @@ if (foto) {
   $("entrar").style.display = "none";
 }
 
+/* Dentro de la version web se abre encima del juego (dentro=1): si es la misma cuenta que juega, no hace falta volver a entrar con Google. */
+const dentro = foto && params.get("dentro") === "1" && window.parent !== window;
+const avisar = (que) => { if (dentro) window.parent.postMessage({ joeyFoto: que }, location.origin); };
+if (dentro) {
+  $("entrar").disabled = true; $("estado").textContent = "Abriendo tu foto…";
+  auth.authStateReady().then(async () => {
+    const u = auth.currentUser;
+    if (u && u.uid === params.get("uid")) await editarFoto(u); else $("estado").textContent = "";
+  }).catch(() => { $("estado").textContent = "No se pudo abrir tu foto. Entrá con Google y probá de nuevo."; }).finally(() => { $("entrar").disabled = false; });
+}
+
 $("entrar").onclick = async () => {
   $("entrar").disabled = true; $("estado").textContent = "Abriendo Google...";
   try {
@@ -255,6 +266,7 @@ async function editarFoto(u) {
       fotoActual = !eliminar;
       pendiente = null;
       estado.textContent = "Listo. Volvé al juego: la foto se actualiza sola.";
+      avisar("lista");
     } catch {
       estado.textContent = "No se pudo cambiar la foto. Probá de nuevo.";
     } finally {
