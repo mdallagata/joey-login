@@ -66,7 +66,7 @@ const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const r = params.get("r") || "";
 const foto = params.get("foto") === "1";
-const okDestino = r === "joeyport://auth" || /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}\/cb$/.test(r);
+const okDestino = r === "joeyport://auth" || /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}\/cb(\/[0-9a-f]{32})?$/.test(r);
 if (foto) {
   document.title = "Foto de perfil · Joey";
   document.querySelector("h1").textContent = "Foto de perfil";
