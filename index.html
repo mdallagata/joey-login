@@ -48,6 +48,13 @@
   <div class="chico">Proyecto personal de fans.</div>
 </div>
 <script type="module">
+/* En inglés si lo pide el juego (?lang=en), si se eligió en la web o si el navegador no está en castellano. Aparte del ingreso: si esto falla, se entra igual. */
+import("./idioma.mjs").then(({ poner, elegido }) => {
+  const p = new URLSearchParams(location.search).get("lang"), e = p || elegido() || (/^es/i.test(navigator.language || "es") ? "es" : "en");
+  poner(e === "en" ? "en" : "es", false);
+}).catch(() => {});
+</script>
+<script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import { getAuth, GoogleAuthProvider, signInWithPopup } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 
