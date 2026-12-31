@@ -48,8 +48,8 @@
   <div class="chico">Proyecto personal de fans.</div>
 </div>
 <script type="module">
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getAuth, GoogleAuthProvider, signInWithPopup } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
 
 const app = initializeApp({
   apiKey: "AIzaSyAwSVhkT92DrIk0X23z0FCucHl7BV6v-ZY",
@@ -158,7 +158,7 @@ export async function prepararFoto(lienzo) {
 
 async function editarFoto(u) {
   const { Bytes, getFirestore, doc, getDoc, setDoc, deleteDoc } =
-    await import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-lite.js");
+    await import("https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore-lite.js");
   const ref = doc(getFirestore(app), "avatares", u.uid);
   const vista = $("vista").getContext("2d", { willReadFrequently: true });
   const guardar = $("guardar"), quitar = $("quitar"), archivo = $("archivo"), estado = $("estado");
